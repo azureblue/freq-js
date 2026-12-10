@@ -1,4 +1,5 @@
 {
+    "configVersion": 2,
     "graph": {
         "scales": {
             "x": {
@@ -10,7 +11,7 @@
             },
             "y": {
                 "range": [
-                    -140,
+                    -120,
                     0
                 ],
                 "type": "linear"
@@ -70,9 +71,14 @@
     "tuner": {
         "sampleSize": 8192,
         "hopSize": 2048,
-        "noiseFloorQuantile": 0.25,
         "holdMs": 1500,
         "averageFrames": 4,
         "instrument": "guitar"
+    },
+    "noiseFloor": {
+        "method": "twoPass",
+        "quantile": 0.25,
+        "exclusion": 6,
+        "dilation": 3
     }
 }

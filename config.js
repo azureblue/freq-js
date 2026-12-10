@@ -179,6 +179,74 @@ export class ConfigValue {
 
 }
 
+/**
+ * Changed defaults per config version: a stored value equal to the old default is replaced by the new default
+ * (values the user customized are kept); `remove` deletes an obsolete setting.
+ */
+const CONFIG_MIGRATIONS = {
+    // v2: dB scale fixed (was 10*log10(fftSize) ~ 39 dB too low), so the magnitude axis moved up
+    2: [
+        { path: "graph.scales.y.range", oldDefault: [-140, 0] },
+        // was never used by the code, replaced by noiseFloor.method / quantile / exclusion / dilation
+        { path: "noiseFloor.processing", remove: true },
+    ],
+};
+
+function getPath(obj, path) {
+    return path.split(".").reduce((node, part) => node == null ? undefined : node[part], obj);
+}
+
+function setPath(obj, path, value) {
+    const parts = path.split(".");
+    const last = parts.pop();
+    const node = parts.reduce((n, part) => (n[part] ??= {}), obj);
+    node[last] = value;
+}
+
+/** adds keys present in defaults but missing in config (recursively), returns true if anything was added */
+function fillMissing(config, defaults) {
+    let changed = false;
+    for (const key of Object.keys(defaults)) {
+        const dv = defaults[key];
+        if (!(key in config)) {
+            config[key] = JSON.parse(JSON.stringify(dv));
+            changed = true;
+        } else if (dv && typeof dv == "object" && !Array.isArray(dv)
+            && config[key] && typeof config[key] == "object" && !Array.isArray(config[key])) {
+            changed = fillMissing(config[key], dv) || changed;
+        }
+    }
+    return changed;
+}
+
+/**
+ * Upgrades a stored config to the version of the defaults.
+ * @returns {boolean} true if the config was changed
+ */
+function migrateConfig(config, defaults) {
+    const from = config.configVersion || 1;
+    const to = defaults.configVersion || 1;
+    let changed = false;
+    for (let v = from + 1; v <= to; v++) {
+        for (const m of CONFIG_MIGRATIONS[v] || []) {
+            if (m.remove) {
+                const parent = getPath(config, m.path.split(".").slice(0, -1).join("."));
+                if (parent && typeof parent == "object")
+                    delete parent[m.path.split(".").pop()];
+            } else if (JSON.stringify(getPath(config, m.path)) === JSON.stringify(m.oldDefault)) {
+                setPath(config, m.path, JSON.parse(JSON.stringify(getPath(defaults, m.path))));
+                console.info(`config migrated to v${v}: ${m.path} = ${JSON.stringify(getPath(defaults, m.path))}`);
+            }
+        }
+    }
+    if (from < to) {
+        config.configVersion = to;
+        changed = true;
+    }
+    // new settings appear in stored configs (and in the settings editor) with their default values
+    return fillMissing(config, defaults) || changed;
+}
+
 export const CONFIG = {
     getJson: function(spaces = 4) {
         return JSON.stringify(currentConfig.sourceConfig, null, spaces);
@@ -190,17 +258,28 @@ export const CONFIG = {
     },
 
     loadConfig: async function(configName, defaultConfigFile, forceReset = false) {
-        let configJson = storage.getItem(configName);
-        let saveConfig = false;
-        if (configJson == null || forceReset) {
-            saveConfig = true;
-            configJson = await (await fetch(defaultConfigFile, {cache: "no-cache"})).text();
+        let storedJson = storage.getItem(configName);
+        let defaults = null;
+        try {
+            defaults = await (await fetch(defaultConfigFile, {cache: "no-cache"})).json();
+        } catch (ex) {
+            if (storedJson == null || forceReset) {
+                console.error("unable to load default config: " + ex);
+                return;
+            }
+            console.warn("unable to load default config, using the stored one: " + ex);
         }
         try {
-            const config = JSON.parse(configJson);
-            const configSource = JSON.parse(configJson);
-            if (saveConfig)
+            let config;
+            if (storedJson == null || forceReset) {
+                config = defaults;
                 storage.setItem(configName, JSON.stringify(config));
+            } else {
+                config = JSON.parse(storedJson);
+                if (defaults != null && migrateConfig(config, defaults))
+                    storage.setItem(configName, JSON.stringify(config));
+            }
+            const configSource = JSON.parse(JSON.stringify(config));
             const urlParams = createGetParamsMap();
             currentConfig = new Config(configName, config, configSource);
             urlParams.forEach((v, k) => {

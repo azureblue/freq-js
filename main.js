@@ -1,11 +1,10 @@
 import { OverlappingDataSource, UserAudioDataSource } from "./audioSource.js"
 import { Transform } from "./transform.js"
-import { MovingAverage } from "./average.js";
 import { FFT } from "./fft.js";
 import { Note } from "./music.js";
 import { HarmonicProfiles, NoteFinder } from "./noteFinder.js";
 import { PeekFinder, QuadraticPeekInterpolator } from "./peeks.js";
-import { RollingMedian } from "./rollingMedian.js";
+import { createNoiseFloor } from "./noiseFloor.js";
 import { BuffersAverage } from "./buffersAverage.js";
 import { GaussianWindow } from "./window.js";
 import { Pipeline } from "./pipeline.js";
@@ -34,14 +33,15 @@ CONFIG.loadConfig("tuner", "./config.json").then(() => {
 
     const waveScales = [new LinearScale(0, sampleSize), new LinearScale(-1, 1)];
     // const logFftScales = [new LogarithmicScale(40, 10000), new LinearScale(-140, 0)];
-    const logFftScales = [new LinearScale(40, 5000), new LinearScale(-140, 0)];
+    const yRange = CONFIG.getOrDefault("graph.scales.y.range", () => [-120, 0]).asObject();
+    const logFftScales = [new LinearScale(40, 5000), new LinearScale(yRange[0], yRange[1])];
     const waveGraph = new AnalyserGraph(waveScales[0], waveScales[1],
         AxisTicksGenerator.generateLinearTicks(0, sampleSize, 512, AxisTicksGenerator.sequence(0, sampleSize, 1024)),
         AxisTicksGenerator.generateLinearTicks(-1, 1, 0.2, [-1, 0, 1], v => v.toFixed(1)));
     const logFFTGraph = new AnalyserGraph(logFftScales[0], logFftScales[1],
         // AxisTicksGenerator.generateLog10ScaleTicks(40, 10000, AxisTicksGenerator.useKPrefix),
         AxisTicksGenerator.generateLinearTicks(0, 5000, 100, [1000, 2000, 3000, 4000, 5000], AxisTicksGenerator.useKPrefix),
-        AxisTicksGenerator.generateLinearTicks(-140, 0, 20, []),
+        AxisTicksGenerator.generateLinearTicks(yRange[0], yRange[1], 20, []),
         );
 
     const noteIndicator = new NoteIndicator();
@@ -97,11 +97,11 @@ function Analyser(sampleSize, sampleRate, waveGraph, logFFTGraph, noteIndicator)
     // so the interpolated peak frequency is practically bias-free
     const windowTransform = new GaussianWindow(sampleSize, 0.3);
     const fftPipeline = new Pipeline([windowTransform, new FFT(sampleSize)]);
-    const logMagPipeline = new Pipeline([new BuffersAverage(halfSize, 2), new LogMagnitude(20, windowTransform.sum / 2)]);
-    const noiseFloorPipeline = new Pipeline([
-        // low quantile instead of median: harmonics of low notes are only a few bins apart and pull the median up
-        new RollingMedian(sampleSize / 512, CONFIG.getOrDefault("tuner.noiseFloorQuantile", () => 0.25).asNumber()),
-        new MovingAverage(Math.round(sampleSize / 512))]);
+    const logMagPipeline = new Pipeline([new BuffersAverage(halfSize, 2), LogMagnitude.dBFS(windowTransform, sampleSize)]);
+    const noiseFloorPipeline = createNoiseFloor(
+        CONFIG.getOrDefault("noiseFloor.method", () => "twoPass").asString(),
+        halfSize, sampleSize / 512,
+        CONFIG.getOrDefault("noiseFloor", () => ({})).asObject());
 
     const peekFinder = new PeekFinder(1);
     const peekInterpolator = new QuadraticPeekInterpolator();

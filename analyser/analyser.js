@@ -1,10 +1,8 @@
 import { Transform } from "../transform.js"
-import { AverageBuffer, MovingAverage } from "../average.js";
 import { FFT } from "../fft.js";
 import { Note } from "../music.js";
 import { NoteFinder } from "../noteFinder.js";
 import { FrequencyPeeksFilter, PeekFinder, QuadraticPeekInterpolator } from "../peeks.js";
-import { RollingMedian } from "../rollingMedian.js";
 import { BuffersAverage } from "../buffersAverage.js";
 import { GaussianWindow } from "../window.js";
 import { Pipeline } from "../pipeline.js";
@@ -14,6 +12,7 @@ import { Graph } from "../graph/graph.js";
 import { NoteCentsFreqLabelManager, NoteCentsFreqLabelStyle } from "../graph/labels.js";
 import { LineStyle, TextStyle } from "../graph/style.js";
 import { CONFIG } from "../config.js";
+import { createNoiseFloor } from "../noiseFloor.js";
 import { PeakTracker } from "../peakTracker.js";
 
 /**
@@ -76,11 +75,11 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
     // so the interpolated peak frequency is practically bias-free (sigma ~0.3 is the best accuracy/noise trade-off)
     const windowTransform = new GaussianWindow(sampleSize, 0.3);
     const fftPipeline = new Pipeline([windowTransform, new FFT(sampleSize)]);
-    const logMagPipeline = new Pipeline([new BuffersAverage(processingSize, 3), new LogMagnitude(20, windowTransform.sum / 2)]);
-    const noiseFloorPipeline = new Pipeline([
-        // low quantile instead of median: with dense harmonics the median is pulled up towards the peaks
-        new RollingMedian(sampleSize / 512, CONFIG.getOrDefault("analyser.noiseFloor.quantile", () => 0.25).asNumber()),
-        new MovingAverage(Math.round(sampleSize / 512))]);
+    const logMagPipeline = new Pipeline([new BuffersAverage(processingSize, 3), LogMagnitude.dBFS(windowTransform, sampleSize)]);
+    const noiseFloorPipeline = createNoiseFloor(
+        CONFIG.getOrDefault("noiseFloor.method", () => "twoPass").asString(),
+        processingSize, sampleSize / 512,
+        CONFIG.getOrDefault("noiseFloor", () => ({})).asObject());
 
     const wavefftxs = new Float32Array(processingSize);
 

@@ -13,6 +13,12 @@ https://azureblue.github.io/freq-js/analyser/config
 
 Settings can be overridden using URL params (but not saved), for example https://azureblue.github.io/freq-js/analyser/?ui.scalling=1.25&music.a4=435
 
+Useful params:
+- `noiseFloor.method=twoPass|quantile|median` - noise floor estimator (default `twoPass`), `noiseFloor.quantile=0.25`
+- `tuner.instrument=harmonic|guitar|piano` - harmonic model used by the tuner (how sharp the upper partials of stiff strings may be)
+
+Magnitudes are in dBFS: a full-scale sine reads 0 dB.
+
 
 Browser Web Audio Test:
 https://azureblue.github.io/freq-js/analyser/?test

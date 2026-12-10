@@ -1,4 +1,5 @@
 {
+    "configVersion": 2,
     "source": {
         "sampleSize": "${1024 * 8}",
         "windowStep": "${@source.sampleSize / 2}"
@@ -20,20 +21,10 @@
         ]
     },
     "noiseFloor": {
-        "processing": [
-            {
-                "name": "RollingMedian",
-                "params": {
-                    "spread": "${@source.sampleSize / 512}"
-                }
-            },
-            {
-                "name": "MovingAverage",
-                "params": {
-                    "spread": "${@source.sampleSize / 512}"
-                }
-            }
-        ]
+        "method": "twoPass",
+        "quantile": 0.25,
+        "exclusion": 6,
+        "dilation": 3
     },
     "analyser": {
         "frequencyRange": [
@@ -47,9 +38,6 @@
             "holdMs": 500,
             "averageFrames": 4,
             "minFrames": 2
-        },
-        "noiseFloor": {
-            "quantile": 0.25
         }
     },
     "graph": {
@@ -60,7 +48,7 @@
             },
             "y": {
                 "range": [
-                    -140,
+                    -120,
                     0
                 ],
                 "type": "linear"
