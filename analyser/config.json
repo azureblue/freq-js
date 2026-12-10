@@ -1,24 +1,17 @@
 {
-    "configVersion": 2,
+    "configVersion": 4,
     "source": {
-        "sampleSize": "${1024 * 8}",
-        "windowStep": "${@source.sampleSize / 2}"
+        "sampleSize": "${1024 * 16}",
+        "windowStep": 2048
     },
     "window": {
         "name": "Gaussian",
         "params": {
-            "sigma": 0.2
+            "sigma": 0.3
         }
     },
     "magnitude": {
-        "processing": [
-            {
-                "name": "BuffersAverage",
-                "params": {
-                    "numberOfBuffers": 3
-                }
-            }
-        ]
+        "averageFrames": 3
     },
     "noiseFloor": {
         "method": "twoPass",

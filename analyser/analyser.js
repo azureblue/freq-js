@@ -4,7 +4,7 @@ import { Note } from "../music.js";
 import { NoteFinder } from "../noteFinder.js";
 import { FrequencyPeeksFilter, PeekFinder, QuadraticPeekInterpolator } from "../peeks.js";
 import { BuffersAverage } from "../buffersAverage.js";
-import { GaussianWindow } from "../window.js";
+import { GaussianWindow, HanningWindow } from "../window.js";
 import { Pipeline } from "../pipeline.js";
 import { LogMagnitude } from "../logMagnitude.js";
 import { AnalyserGraph } from "../graph/analyserGraph.js";
@@ -73,9 +73,12 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
 
     // Gaussian window + parabolic interpolation on dB magnitude: a Gaussian is an exact parabola in log scale,
     // so the interpolated peak frequency is practically bias-free (sigma ~0.3 is the best accuracy/noise trade-off)
-    const windowTransform = new GaussianWindow(sampleSize, 0.3);
+    const windowName = CONFIG.getOrDefault("window.name", () => "Gaussian").asString().toLowerCase();
+    const windowTransform = windowName.startsWith("hann")
+        ? new HanningWindow(sampleSize)
+        : new GaussianWindow(sampleSize, CONFIG.getOrDefault("window.params.sigma", () => 0.3).asNumber());
     const fftPipeline = new Pipeline([windowTransform, new FFT(sampleSize)]);
-    const logMagPipeline = new Pipeline([new BuffersAverage(processingSize, 3), LogMagnitude.dBFS(windowTransform, sampleSize)]);
+    const logMagPipeline = new Pipeline([new BuffersAverage(processingSize, CONFIG.getOrDefault("magnitude.averageFrames", () => 2).asNumber()), LogMagnitude.dBFS(windowTransform, sampleSize)]);
     const noiseFloorPipeline = createNoiseFloor(
         CONFIG.getOrDefault("noiseFloor.method", () => "twoPass").asString(),
         processingSize, sampleSize / 512,

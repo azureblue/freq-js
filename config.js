@@ -190,6 +190,20 @@ const CONFIG_MIGRATIONS = {
         // was never used by the code, replaced by noiseFloor.method / quantile / exclusion / dilation
         { path: "noiseFloor.processing", remove: true },
     ],
+    // v3 (analyser): 16384-sample FFT (2.9 Hz bins: semitones resolved from ~100 Hz instead of ~200 Hz),
+    // fixed 4096-sample hop (same update rate), window/magnitude sections are now actually used
+    3: [
+        { path: "source.sampleSize", oldDefault: "${1024 * 8}" },
+        { path: "source.windowStep", oldDefault: "${@source.sampleSize / 2}" },
+        { path: "window.params.sigma", oldDefault: 0.2 },
+        { path: "magnitude.processing", remove: true },
+    ],
+    // v4 (analyser): new spectrum every 2048 samples (~22 instead of ~11 updates/s, like the tuner); 3 frames are
+    // averaged so the averaged time span and the false peak rate stay the same as with 4096 x 2
+    4: [
+        { path: "source.windowStep", oldDefault: 4096 },
+        { path: "magnitude.averageFrames", oldDefault: 2 },
+    ],
 };
 
 function getPath(obj, path) {

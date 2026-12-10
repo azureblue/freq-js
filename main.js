@@ -68,7 +68,19 @@ CONFIG.loadConfig("tuner", "./config.json").then(() => {
     const analyser = new Analyser(sampleSize, sampleRate, waveGraph, logFFTGraph, noteIndicator);
 
     function start() {
-        overlapper.setConsumer({ accept: data => analyser.update(data) });
+        // analyse + draw on the next animation frame, only the latest data: if a (slow) device can't keep up,
+        // frames are dropped instead of queuing up and lagging behind the audio
+        let requestedFrame = -1;
+        overlapper.setConsumer({
+            accept: data => {
+                if (requestedFrame != -1)
+                    return;
+                requestedFrame = window.requestAnimationFrame(() => {
+                    requestedFrame = -1;
+                    analyser.update(data);
+                });
+            }
+        });
         const consumer = overlapper;
         if (getParams.has("test"))
             return audioSource.startTest(consumer, [220, 440, 660, 880, 1100]); // A3 + harmonics
