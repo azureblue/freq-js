@@ -3,10 +3,18 @@
     margin: 0;
 }
 
+html, body {
+    overscroll-behavior: none; /* no pull-to-refresh / bounce while using the app */
+}
+
 body {
     overflow: hidden;
     width: 100vw;
     height: 100vh;
+    height: 100dvh; /* mobile: excludes the browser's address bar */
+    background: #fff;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
 }
 
 .fill {

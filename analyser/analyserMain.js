@@ -5,7 +5,6 @@ import { AxisTicks, AxisTicksGenerator, LinearScale, LogarithmicScale } from "..
 import { startWithOverlay } from "../startOverlay.js";
 import { createGetParamsMap, relativeTo } from "../utils.js";
 import { CONFIG } from "../config.js";
-import { toggleFullScreen } from "../utils.js";
 
 
 class WindowResizeHandler {
@@ -72,8 +71,6 @@ function start() {
         const analyser = new Analyser(sampleSize, sampleRate, freqRange, graph);
 
         startWithOverlay(() => {
-            if (CONFIG.get("ui.fullscreen").asBool())
-                toggleFullScreen();
             let requestedFrame = -1;
             overlapper.setConsumer({
                 accept: data => {
@@ -88,11 +85,9 @@ function start() {
                         });
                 }
             });
-            if (getParams.has("test")) {
-                audioSource.startTest(overlapper, [45, 74, 100, 150.4, 220, 502, 915.5]);
-            } else {
-                audioSource.start(overlapper);
-            }
+            if (getParams.has("test"))
+                return audioSource.startTest(overlapper, [45, 74, 100, 150.4, 220, 502, 915.5]);
+            return audioSource.start(overlapper);
         });
     });
 };

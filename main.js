@@ -1,4 +1,4 @@
-import { OverlappingDataSource, UserAudioDataSource} from "./audioSource.js"
+import { UserAudioDataSource } from "./audioSource.js"
 import { Transform } from "./transform.js"
 import { AverageBuffer, MovingAverage } from "./average.js";
 import { FFT } from "./fft.js";
@@ -21,9 +21,8 @@ CONFIG.loadConfig("tuner", "./config.json").then(() => {
     const getParams = createGetParamsMap();
 
     const sampleSize = 1024 * 4;
-    let audioSource = new UserAudioDataSource(sampleSize , getParams.has("useAudioWorklets"));
+    let audioSource = new UserAudioDataSource(sampleSize);
     const sampleRate = audioSource.sampleRate;
-    let overlapper = new OverlappingDataSource(sampleRate, sampleSize , sampleSize);
 
     console.debug("sample rate: " + sampleRate);
     console.debug("frame time: " + (sampleSize / sampleRate));
@@ -43,20 +42,31 @@ CONFIG.loadConfig("tuner", "./config.json").then(() => {
     const noteIndicator = new NoteIndicator();
     const ur = document.getElementById('ur');
     noteIndicator.addToParentOrDOM(ur);
-    noteIndicator.width = ur.getBoundingClientRect().width;
-    noteIndicator.height = ur.getBoundingClientRect().height;
-    noteIndicator.updateSize();
-
     waveGraph.addToParentOrDOM(document.getElementById("ul"));
-    waveGraph.updateSize();
     logFFTGraph.addToParentOrDOM(document.getElementById("lr"));
-    logFFTGraph.updateSize();
+
+    function updateSizes() {
+        const urRect = ur.getBoundingClientRect();
+        noteIndicator.width = urRect.width;
+        noteIndicator.height = urRect.height;
+        noteIndicator.updateSize();
+        waveGraph.updateSize();
+        logFFTGraph.updateSize();
+    }
+    updateSizes();
+    let resizeTimeout = 0;
+    window.addEventListener("resize", () => {
+        clearTimeout(resizeTimeout);
+        resizeTimeout = setTimeout(updateSizes, 200);
+    });
+
     const analyser = new Analyser(sampleSize, sampleRate, waveGraph, logFFTGraph, noteIndicator);
 
     function start() {
-        overlapper.setConsumer({accept: data => analyser.update(data)});
-        // audioSource.startTest({accept: data => overlapper.accept(data)}, [70, 100, 220, 502]);
-        audioSource.start({accept: data => analyser.update(data)});
+        const consumer = { accept: data => analyser.update(data) };
+        if (getParams.has("test"))
+            return audioSource.startTest(consumer, [220, 440, 660, 880, 1100]); // A3 + harmonics
+        return audioSource.start(consumer);
     }
 
     startWithOverlay(start);

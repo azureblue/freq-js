@@ -15,15 +15,14 @@ export class AudioDataConsumer {
 export class UserAudioDataSource {
 
     /**
-     * @param {number} sampleSize - Needs to be a power of 2.
-     * @param {boolean} userAudioWorklets
+     * @param {number} sampleSize - Needs to be a power of 2 (and >= 128, the AudioWorklet render quantum).
      */
     constructor(sampleSize) {
         /**@type AudioContext*/
         this._audioContext = new UserAudioDataSource.AudioContext();
         this._sampleSize = sampleSize;
-        this._waveData = new Float32Array(sampleSize);
         this._consumer = null;
+        /**@type {AudioWorkletNode} */
         this._processor = null;
     }
 
@@ -36,54 +35,53 @@ export class UserAudioDataSource {
     }
 
     /**
-     * @param {AudioDataConsumer} audioDataConsumer
+     * Throws a descriptive error when the page can't capture/process audio.
+     * AudioWorklet and getUserMedia are only exposed in secure contexts
+     * (https:// or http://localhost), so opening the page via a LAN IP over plain http won't work.
      */
-    async _init_processor(audioDataConsumer) {
-        if (this._processor != null) {
-            console.error("already started");
-            return;
-        }
-        this._consumer = audioDataConsumer;
-
-        if (this.supportsAudioWorklets()) {
-            await this._audioContext.audioWorklet.addModule(relativeTo(import.meta.url, audioWorklet));
-            this._processor = new AudioWorkletNode(this._audioContext, 'BufferedAudioSource_0', {
-                /**@type {BufferedAudioSourceOptions} */
-                processorOptions: {
-                    sampleSize: this.sampleSize
-                }
-            });
-
-            /** @param {MessageEvent} msgEvent */
-            this._processor.port.onmessage = msgEvent => {
-                this._consumer.accept(msgEvent.data);
-            }
-        } else {
-            this._processor = this._audioContext.createScriptProcessor(this._sampleSize, 1, 1);
-            this._processor.onaudioprocess = (/**@type AudioProcessingEvent */audioProcessEvent) => {
-                const inputBuffer = audioProcessEvent.inputBuffer;
-
-                if (inputBuffer.copyFromChannel !== undefined)
-                    audioProcessEvent.inputBuffer.copyFromChannel(this._waveData, 0);
-                else
-                    this._waveData.set(audioProcessEvent.inputBuffer.getChannelData(0));
-
-                this._consumer.accept(this._waveData);
-            };
-        }
-        this._audioContext.resume();
+    static checkSupport() {
+        if (!window.isSecureContext)
+            throw new Error("This page needs a secure context: open it via https:// or http://localhost "
+                + "(plain http on a LAN IP disables microphone access and AudioWorklet).");
+        if (window.AudioWorkletNode === undefined)
+            throw new Error("This browser doesn't support AudioWorklet.");
     }
 
     /**
      * @param {AudioDataConsumer} audioDataConsumer
+     */
+    async _initProcessor(audioDataConsumer) {
+        if (this._processor != null)
+            throw new Error("already started");
+        UserAudioDataSource.checkSupport();
+        this._consumer = audioDataConsumer;
+
+        await this._audioContext.audioWorklet.addModule(relativeTo(import.meta.url, audioWorklet));
+        this._processor = new AudioWorkletNode(this._audioContext, 'BufferedAudioSource_0', {
+            /**@type {BufferedAudioSourceOptions} */
+            processorOptions: {
+                sampleSize: this.sampleSize
+            }
+        });
+
+        /** @param {MessageEvent} msgEvent */
+        this._processor.port.onmessage = msgEvent => this._consumer.accept(msgEvent.data);
+        // the worklet outputs silence; connecting it keeps it pulled by the graph in every browser
+        this._processor.connect(this._audioContext.destination);
+    }
+
+    /**
+     * Must be called from a user gesture (click/tap) so the AudioContext is allowed to start (iOS/Android).
+     * @param {AudioDataConsumer} audioDataConsumer
      * @param {Array<number>} frequencies
      */
     async startTest(audioDataConsumer, frequencies) {
-        await this._init_processor(audioDataConsumer);
+        const resumed = this._audioContext.resume();
+        await this._initProcessor(audioDataConsumer);
         this.streamSource = this._audioContext.createGain();
         this.streamSource.gain.value = 1 / frequencies.length;
 
-        frequencies.map(fr => {
+        frequencies.forEach(fr => {
             let oscillator = this._audioContext.createOscillator();
             oscillator.type = "sine";
             oscillator.frequency.setValueAtTime(fr, this._audioContext.currentTime);
@@ -91,36 +89,31 @@ export class UserAudioDataSource {
             oscillator.start();
         })
         this.streamSource.connect(this._processor);
-        this._processor.connect(this._audioContext.destination);
-    }
-
-    supportsAudioWorklets() {
-        if (window.AudioWorkletNode == undefined)
-            return false;
-
-        if (this._audioContext.audioWorklet == undefined)
-            return false;
-
-        if (this._audioContext.audioWorklet.addModule == undefined)
-            return false;
-
-        return true;
+        await resumed;
     }
 
     /**
+     * Must be called from a user gesture (click/tap) so the AudioContext is allowed to start (iOS/Android).
      * @param {AudioDataConsumer} audioDataConsumer
      */
-    start(audioDataConsumer) {
-        this._init_processor(audioDataConsumer);
-
-        // console.log("sample rate: " + sampleRate);
-        navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-            .then(stream => {
-                this.streamSource = this._audioContext.createMediaStreamSource(stream);
-                this.streamSource.connect(this._processor);
-                this._processor.connect(this._audioContext.destination);
-            }, () => console.error("couldn't open audio input"))
-            .catch(ex => console.error(ex));
+    async start(audioDataConsumer) {
+        const resumed = this._audioContext.resume();
+        UserAudioDataSource.checkSupport();
+        const [stream] = await Promise.all([
+            navigator.mediaDevices.getUserMedia({
+                audio: {
+                    // phones apply voice processing by default, which distorts/suppresses steady tones
+                    echoCancellation: false,
+                    noiseSuppression: false,
+                    autoGainControl: false
+                },
+                video: false
+            }),
+            this._initProcessor(audioDataConsumer)
+        ]);
+        this.streamSource = this._audioContext.createMediaStreamSource(stream);
+        this.streamSource.connect(this._processor);
+        await resumed;
     }
 
     stop() {

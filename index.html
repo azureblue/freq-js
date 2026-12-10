@@ -3,34 +3,41 @@
 <head>
     <title>js-freq</title>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#ffffff">
     <link rel="icon" href="./icon.svg">
     <style>
-        #ul,
-        #ur,
-        #lr {
-            position: absolute;
-            width: 50%;
-            height: 50%;
+        /* landscape / desktop: waveform | note on top, spectrum below */
+        body {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 1fr 1fr;
+            grid-template-areas:
+                "ul ur"
+                "lr lr";
         }
 
-        #lr {
-            width: 100%;
+        /* portrait phone: note on top, then waveform, then spectrum */
+        @media (orientation: portrait) and (max-width: 800px) {
+            body {
+                grid-template-columns: 1fr;
+                grid-template-rows: 22fr 28fr 50fr;
+                grid-template-areas:
+                    "ur"
+                    "ul"
+                    "lr";
+            }
         }
 
-        #lr {
-            top: 50%;
-        }
-
-        #ur {
-            left: 50%;
+        #ul, #ur, #lr {
             position: relative;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
         }
-
-        #ur canvas {
-            width: 100%;
-            height: 100%;
-        }
+        #ul { grid-area: ul; }
+        #ur { grid-area: ur; }
+        #lr { grid-area: lr; }
 
     </style>
     <link rel="preload" href="https://fonts.gstatic.com/s/oswald/v36/TK3_WkUHHAIjg75cFRf3bXL8LICs1_FvsUZiZQ.woff2" as="font" crossorigin="anonymous" />
