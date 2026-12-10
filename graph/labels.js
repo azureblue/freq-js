@@ -152,8 +152,9 @@ export class NoteCentsFreqLabelManager extends LabelManager {
     /**
      * @param {number} freq
      * @param {NoteCentsFreqLabelData} labelData
+     * @param {number} opacity
      */
-    addLabel(freq, labelData) {
+    addLabel(freq, labelData, opacity = 1) {
         const graphRect = this._graphScreenRect;
         const xMid = Math.ceil(this._graph.xpos(freq) * 10) / 10;
         /**@type {NoteCentsFreqLabel} */
@@ -165,6 +166,7 @@ export class NoteCentsFreqLabelManager extends LabelManager {
             this._added.push(lab);
         }
         lab.change(labelData);
+        lab.setOpacity(opacity);
         lab.position({
             x: graphRect.x + xMid,
             topY: graphRect.y,
@@ -256,6 +258,17 @@ export class NoteCentsFreqLabel {
 
         this.verticalLine.position(position.x - 1, currentH);
         this.verticalLine.height = position.bottomY - currentH;
+    }
+
+    setOpacity(opacity) {
+        const value = opacity >= 1 ? "" : opacity.toFixed(2);
+        if (this._opacity === value)
+            return;
+        this._opacity = value;
+        this.note.style.opacity = value;
+        this.cents.style.opacity = value;
+        this.freq.style.opacity = value;
+        this.verticalLine.style.opacity = value;
     }
 
     hide() {

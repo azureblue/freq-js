@@ -62,8 +62,10 @@ export class FrequencyPeeksFilter {
         this._treeBuffer.reset();
     }
 
-    handlePeek(freq, value) {
-        const freqDist = 20;
+    /**
+     * Keeps only the highest peak within +-freqDist Hz.
+     */
+    handlePeek(freq, value, freqDist = 20) {
         this._tempBuffer.clear();
         if (!this._treeBuffer.findPeeks(this._tempBuffer, freq - freqDist, value, freq + freqDist))
             return;

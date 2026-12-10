@@ -43,7 +43,13 @@
         "peeks": {
             "minSpread": 1,
             "minHeight": 15,
-            "interpolation": "quadratic"
+            "interpolation": "quadratic",
+            "holdMs": 500,
+            "averageFrames": 4,
+            "minFrames": 2
+        },
+        "noiseFloor": {
+            "quantile": 0.25
         }
     },
     "graph": {
@@ -78,19 +84,16 @@
                 "fontSize": "0.9rem",
                 "color": "rgb(40, 40, 40)"
             },
-
             "line": {
                 "width": 2,
                 "color": "rgb(158, 87, 190)"
             },
-
             "spacing": [
                 7,
                 7,
                 7,
                 7
             ]
-
         },
         "style": {
             "plot": {

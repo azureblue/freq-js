@@ -15,13 +15,27 @@ function CyclicBuffer(size, ArrayType = Array) {
     };
 }
 
+/**
+ * Rolling quantile (median by default) over a window of 2 * spread + 1 elements.
+ * For noise floor estimation a low quantile (e.g. 0.2) is more robust than the median when the window
+ * is densely populated with peaks (e.g. harmonics of low notes).
+ */
 export class RollingMedian extends Transform {
 
-    constructor(spread) {
+    /**
+     * @param {number} spread
+     * @param {number} quantile - 0..1, 0.5 = median
+     */
+    constructor(spread, quantile = 0.5) {
         super();
         this._spread = spread;
+        this._quantile = quantile;
         this._medianLength = spread * 2 + 1;
         this._buffer = new CyclicBuffer(this._medianLength);
+    }
+
+    _select(tree) {
+        return tree.selectKey(Math.min(tree.size() - 1, Math.floor(tree.size() * this._quantile)));
     }
 
     apply(data) {
@@ -32,24 +46,24 @@ export class RollingMedian extends Transform {
             this._buffer.add(el);
             tree.insert(el);
             if (i < this._spread)
-                data[i] = tree.selectKey(Math.floor(i / 2));
+                data[i] = this._select(tree);
         }
         for (let i = this._spread; i < data.length - this._spread; i++) {
             const el = data[i + this._spread];
             this._buffer.add(el);
-            tree.insert(data[i + this._spread]);
-            data[i] = tree.selectKey(this._spread);
+            tree.insert(el);
+            data[i] = this._select(tree);
             tree.delete(this._buffer.getFirst());
         }
 
         for (let i = data.length - this._spread; i < data.length; i++) {
             this._buffer.add(0);
-            data[i] = tree.selectKey(Math.floor(tree.size() / 2));
+            data[i] = this._select(tree);
             tree.delete(this._buffer.getFirst());
         }
     }
 }
 
-RollingMedian.create = function(n, params = {spread: 4}) {
-    return new RollingMedian(params.spread);
+RollingMedian.create = function(n, params = {spread: 4, quantile: 0.5}) {
+    return new RollingMedian(params.spread, params.quantile);
 }

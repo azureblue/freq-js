@@ -66,5 +66,13 @@
     "music": {
         "a4": 440,
         "preferSharps": true
+    },
+    "tuner": {
+        "sampleSize": 8192,
+        "hopSize": 2048,
+        "noiseFloorQuantile": 0.25,
+        "holdMs": 1500,
+        "averageFrames": 4,
+        "instrument": "guitar"
     }
 }

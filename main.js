@@ -1,9 +1,9 @@
-import { UserAudioDataSource } from "./audioSource.js"
+import { OverlappingDataSource, UserAudioDataSource } from "./audioSource.js"
 import { Transform } from "./transform.js"
-import { AverageBuffer, MovingAverage } from "./average.js";
+import { MovingAverage } from "./average.js";
 import { FFT } from "./fft.js";
 import { Note } from "./music.js";
-import { NoteFinder } from "./noteFinder.js";
+import { HarmonicProfiles, NoteFinder } from "./noteFinder.js";
 import { PeekFinder, QuadraticPeekInterpolator } from "./peeks.js";
 import { RollingMedian } from "./rollingMedian.js";
 import { BuffersAverage } from "./buffersAverage.js";
@@ -16,13 +16,18 @@ import { startWithOverlay } from "./startOverlay.js";
 import { createGetParamsMap, injectCSS } from "./utils.js";
 import { NoteCentsFreqLabelManager, NoteCentsFreqLabelStyle } from "./graph/labels.js";
 import { CONFIG } from "./config.js";
+import { NoteHold, PeakTracker } from "./peakTracker.js";
 
 CONFIG.loadConfig("tuner", "./config.json").then(() => {
     const getParams = createGetParamsMap();
 
-    const sampleSize = 1024 * 4;
-    let audioSource = new UserAudioDataSource(sampleSize);
+    // 8192 samples: ~5.9 Hz bins @48 kHz, needed to resolve harmonics of low notes (E2 and below);
+    // analysed every 2048 samples (75% overlap) for ~23 updates/s
+    const sampleSize = CONFIG.getOrDefault("tuner.sampleSize", () => 8192).asNumber();
+    const hopSize = CONFIG.getOrDefault("tuner.hopSize", () => 2048).asNumber();
+    let audioSource = new UserAudioDataSource(hopSize);
     const sampleRate = audioSource.sampleRate;
+    const overlapper = new OverlappingDataSource(sampleRate, hopSize, sampleSize);
 
     console.debug("sample rate: " + sampleRate);
     console.debug("frame time: " + (sampleSize / sampleRate));
@@ -63,7 +68,8 @@ CONFIG.loadConfig("tuner", "./config.json").then(() => {
     const analyser = new Analyser(sampleSize, sampleRate, waveGraph, logFFTGraph, noteIndicator);
 
     function start() {
-        const consumer = { accept: data => analyser.update(data) };
+        overlapper.setConsumer({ accept: data => analyser.update(data) });
+        const consumer = overlapper;
         if (getParams.has("test"))
             return audioSource.startTest(consumer, [220, 440, 660, 880, 1100]); // A3 + harmonics
         return audioSource.start(consumer);
@@ -82,84 +88,125 @@ function Analyser(sampleSize, sampleRate, waveGraph, logFFTGraph, noteIndicator)
     injectCSS(".analyser-label.note {display: none;}");
     injectCSS(".analyser-label.cents {display: none;}");
 
+    const halfSize = sampleSize / 2;
     const fftData = new Float32Array(sampleSize);
-    const noiseFloor = new Float32Array(sampleSize / 2);
-    const logMag = new Float32Array(sampleSize / 2);
+    const noiseFloor = new Float32Array(halfSize);
+    const logMag = new Float32Array(halfSize);
 
+    // Gaussian window + parabolic interpolation on dB magnitude: a Gaussian is an exact parabola in log scale,
+    // so the interpolated peak frequency is practically bias-free
     const windowTransform = new GaussianWindow(sampleSize, 0.3);
     const fftPipeline = new Pipeline([windowTransform, new FFT(sampleSize)]);
-    const logMagPipeline = new Pipeline([new BuffersAverage(sampleSize / 2, 2), new LogMagnitude(20, windowTransform.sum / 2)]);
-    const noiseFloorPipeline = new Pipeline([new RollingMedian(sampleSize / 512), new MovingAverage(Math.round(sampleSize / 512))]);
+    const logMagPipeline = new Pipeline([new BuffersAverage(halfSize, 2), new LogMagnitude(20, windowTransform.sum / 2)]);
+    const noiseFloorPipeline = new Pipeline([
+        // low quantile instead of median: harmonics of low notes are only a few bins apart and pull the median up
+        new RollingMedian(sampleSize / 512, CONFIG.getOrDefault("tuner.noiseFloorQuantile", () => 0.25).asNumber()),
+        new MovingAverage(Math.round(sampleSize / 512))]);
 
     const peekFinder = new PeekFinder(1);
     const peekInterpolator = new QuadraticPeekInterpolator();
     const notes = [];
     for (let note = Note.parse('C1'), limit = Note.parse('C8'); note.midiNumber <= limit.midiNumber; note = note.add(1))
         notes.push(note);
-    const noteFinder = new NoteFinder();
-    const noteFinderSmoother = new AverageBuffer(5);
+    const noteFinder = new NoteFinder(HarmonicProfiles[loadInstrument()]);
+    createInstrumentSelect(document.getElementById("ur"), noteFinder.profile.name, name => {
+        noteFinder.profile = HarmonicProfiles[name];
+        noteHold.reset();
+    });
+    const noteHold = new NoteHold({
+        holdMs: CONFIG.getOrDefault("tuner.holdMs", () => 1500).asNumber(),
+        averageLength: CONFIG.getOrDefault("tuner.averageFrames", () => 4).asNumber()
+    });
+    const peakTracker = new PeakTracker({ holdMs: 500, averageLength: 4, minHits: 2 });
     const peekHeight = 15;
+    const minFreq = 25; // ignore DC / rumble
     const wavexs = new Float32Array(sampleSize);
-    const wavefftxs = new Float32Array(sampleSize / 2);
+    const wavefftxs = new Float32Array(halfSize);
 
     for (let i = 0; i < sampleSize; i++)
         wavexs[i] = i;
-    for (let i = 0; i < sampleSize / 2; i++)
-        wavefftxs[i] = i * sampleRate / sampleSize;
-
-
-    let lastFoundNoteRes;
+    for (let i = 0; i < halfSize; i++)
+        wavefftxs[i] = binToFreq(i);
 
     function binToFreq(i) {
         return i * sampleRate / sampleSize;
     }
 
     /**
-     *
      * @param {Float32Array} waveData
      */
     this.update = function (waveData) {
         fftData.set(waveData);
-        windowTransform.apply(waveData);
         fftPipeline.apply(fftData);
-        logMag.set(fftData.subarray(0, sampleSize / 2));
+        logMag.set(fftData.subarray(0, halfSize));
         logMagPipeline.apply(logMag);
         waveGraph.clearPlot();
         labels.reuseAll();
         waveGraph.plotData(wavexs, waveData, 10);
-        // logFFTGraph.drawScales();
         logFFTGraph.clearPlot();
         logFFTGraph.plotData(wavefftxs, logMag);
         noiseFloor.set(logMag);
         noiseFloorPipeline.apply(noiseFloor);
-        Transform.transform(noiseFloor, v => v + 0.002);
         logFFTGraph.plotData(wavefftxs, noiseFloor);
-        const peeks = [];
-        peekFinder.forEachPeek(logMag, peek => {
-            if (logMag[peek] - noiseFloor[peek] - peekHeight < 0)
-                return;
 
+        const peeks = [], peekWeights = [], detected = [];
+        peekFinder.forEachPeek(logMag, peek => {
+            const height = logMag[peek] - noiseFloor[peek];
+            if (height < peekHeight)
+                return;
             const ip = peekInterpolator.interpolatePeek(logMag[peek - 1], logMag[peek], logMag[peek + 1]);
             const peekFreq = binToFreq(peek + ip);
-            labels.addLabel(peekFreq, {
-                note: "#",
-                cents: "#",
-                freq: peekFreq.toFixed(1)
-            });
-            // logFFTGraph.plotVerticalLine(new AnalyserGraph.VerticalLine(peekFreq, [new AnalyserGraph.Label(peekFreq.toFixed(1), true)]));
+            if (peekFreq < minFreq)
+                return;
             peeks.push(peekFreq);
+            peekWeights.push(height);
+            detected.push({ freq: peekFreq, value: height });
         });
 
-        let res = noteFinder.findBestNote(peeks, notes);
-        if (!res)
-            res = lastFoundNoteRes;
-        if (res) {
-            if (!lastFoundNoteRes || (res.note.midiNumber !== lastFoundNoteRes.note.midiNumber))
-                noteFinderSmoother.reset();
-            lastFoundNoteRes = res;
-            noteFinderSmoother.putValue(res.avgCentDiff);
-            noteIndicator.drawNote(res.note, noteFinderSmoother.average());
-        }
+        peakTracker.update(detected).forEach(track => labels.addLabel(track.freq, {
+            note: "#",
+            cents: "#",
+            freq: track.freq.toFixed(1)
+        }, 0.25 + 0.75 * track.fade));
+
+        const held = noteHold.update(noteFinder.findBestNote(peeks, notes, peekWeights));
+        if (held)
+            noteIndicator.drawNote(held.note, held.cents, held.frequency, held.fade);
+        else
+            noteIndicator.clear();
         labels.cleanNotUsed();
     }
+}
+
+const INSTRUMENT_STORAGE_KEY = "tuner.instrument";
+
+/** instrument (harmonic profile): URL param / config "tuner.instrument", then last choice, then guitar */
+function loadInstrument() {
+    const params = createGetParamsMap();
+    let name = params.has("tuner.instrument") ? CONFIG.get("tuner.instrument").asString() : null;
+    if (!name) {
+        try { name = window.localStorage.getItem(INSTRUMENT_STORAGE_KEY); } catch (e) { }
+    }
+    if (!name)
+        name = CONFIG.getOrDefault("tuner.instrument", () => "guitar").asString();
+    return HarmonicProfiles[name] ? name : "guitar";
+}
+
+function createInstrumentSelect(parent, current, onChange) {
+    const labels = { harmonic: "pure / harmonic", guitar: "guitar / bass", piano: "piano" };
+    const select = document.createElement("select");
+    select.id = "instrument-select";
+    select.title = "harmonic model: how much sharper than k·f0 the upper partials may be (string stiffness)";
+    Object.keys(HarmonicProfiles).forEach(name => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = labels[name] || name;
+        select.appendChild(opt);
+    });
+    select.value = current;
+    select.addEventListener("change", () => {
+        try { window.localStorage.setItem(INSTRUMENT_STORAGE_KEY, select.value); } catch (e) { }
+        onChange(select.value);
+    });
+    parent.appendChild(select);
 }

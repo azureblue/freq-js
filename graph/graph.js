@@ -448,27 +448,50 @@ export class NoteIndicator extends CanvasElement {
         super();
     }
 
-    drawNote(note, centDiff) {
+    /**
+     * @param {Note} note
+     * @param {number} centDiff
+     * @param {number} [frequency] - measured frequency
+     * @param {number} [opacity] - < 1 while the note is held after the signal went silent
+     */
+    drawNote(note, centDiff, frequency = undefined, opacity = 1) {
         const ctx = this.ctx;
         this.clear();
-        let noteName = note.name.toUpperCase(), goalFrequency = note.frequency();
-        goalFrequency = "" + goalFrequency.toFixed(2) + " Hz";
-        let centDiffLabel = "" + centDiff.toFixed(2) + " cents";
+        const w = this.width, h = this.height;
+        const noteName = note.name.toUpperCase();
+        const centsText = centDiff.toFixed(1) === "-0.0" ? "0.0" : centDiff.toFixed(1);
+        const centsLabel = (centDiff > 0 && centsText !== "0.0" ? "+" : "") + centsText + " cents";
+        const freqLabel = (frequency !== undefined ? frequency.toFixed(2) + " Hz / " : "") + note.frequency().toFixed(2) + " Hz";
+        const inTune = Math.abs(centDiff) < 3;
 
         ctx.save();
-        ctx.font = '25px Oswald';
-        ctx.tick = 1;
-        ctx.strokeStyle = 'rgb(200, 200, 200)';
+        ctx.globalAlpha = 0.3 + 0.7 * opacity;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "top";
+        const big = Math.max(18, Math.min(h * 0.28, w * 0.2));
+        const small = Math.max(12, big * 0.4);
+        let y = h * 0.04;
+        ctx.fillStyle = inTune ? 'rgb(30, 150, 80)' : 'rgb(90, 90, 90)';
+        ctx.font = `${big}px Oswald`;
+        ctx.fillText(noteName, w / 2, y);
+        y += big * 1.1;
         ctx.fillStyle = 'rgb(100, 100, 100)';
+        ctx.font = `${small}px Oswald`;
+        ctx.fillText(centsLabel, w / 2, y);
+        y += small * 1.25;
+        ctx.fillText(freqLabel, w / 2, y);
+        y += small * 1.5;
 
-        const textHeight = measureText(noteName, ctx).height + 2; //  ctx.measureText("#").width + 5;
-        const absCentDiff = Math.abs(centDiff);
-
-        ctx.fillText(noteName, this.width / 2 - ctx.measureText(noteName).width / 2, textHeight + 2);
-        ctx.font = '20px Oswald';
-        ctx.fillText(goalFrequency, this.width / 2 - ctx.measureText(goalFrequency).width / 2, textHeight * 2);
-        ctx.fillText(centDiffLabel, this.width / 2 - ctx.measureText(centDiffLabel).width / 2, textHeight * 3);
-        ctx.fillRect(this.width / 2, textHeight * 4, centDiff / 50 * this.width / 2, this.height - textHeight * 5);
+        // deviation bar: center = in tune, edges = +-50 cents
+        const barH = Math.max(8, h - y - h * 0.05);
+        const half = w * 0.45;
+        ctx.fillStyle = 'rgb(225, 225, 225)';
+        ctx.fillRect(w / 2 - half, y, 2 * half, barH);
+        ctx.fillStyle = inTune ? 'rgb(30, 150, 80)' : 'rgb(100, 100, 100)';
+        const dx = Math.max(-1, Math.min(1, centDiff / 50)) * half;
+        ctx.fillRect(Math.min(w / 2, w / 2 + dx), y, Math.max(2, Math.abs(dx)), barH);
+        ctx.fillStyle = 'rgb(60, 60, 60)';
+        ctx.fillRect(w / 2 - 1, y - 4, 2, barH + 8);
         ctx.restore();
     }
 }

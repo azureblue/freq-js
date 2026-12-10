@@ -14,6 +14,7 @@ import { Graph } from "../graph/graph.js";
 import { NoteCentsFreqLabelManager, NoteCentsFreqLabelStyle } from "../graph/labels.js";
 import { LineStyle, TextStyle } from "../graph/style.js";
 import { CONFIG } from "../config.js";
+import { PeakTracker } from "../peakTracker.js";
 
 /**
  * @param {number} sampleSize
@@ -71,10 +72,15 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
     const peekFloor = new Float32Array(processingSize);
     const logMag = new Float32Array(processingSize);
 
-    const windowTransform = new GaussianWindow(sampleSize, 0.35);
+    // Gaussian window + parabolic interpolation on dB magnitude: a Gaussian is an exact parabola in log scale,
+    // so the interpolated peak frequency is practically bias-free (sigma ~0.3 is the best accuracy/noise trade-off)
+    const windowTransform = new GaussianWindow(sampleSize, 0.3);
     const fftPipeline = new Pipeline([windowTransform, new FFT(sampleSize)]);
     const logMagPipeline = new Pipeline([new BuffersAverage(processingSize, 3), new LogMagnitude(20, windowTransform.sum / 2)]);
-    const noiseFloorPipeline = new Pipeline([new RollingMedian(sampleSize / 512), new MovingAverage(Math.round(sampleSize / 512))]);
+    const noiseFloorPipeline = new Pipeline([
+        // low quantile instead of median: with dense harmonics the median is pulled up towards the peaks
+        new RollingMedian(sampleSize / 512, CONFIG.getOrDefault("analyser.noiseFloor.quantile", () => 0.25).asNumber()),
+        new MovingAverage(Math.round(sampleSize / 512))]);
 
     const wavefftxs = new Float32Array(processingSize);
 
@@ -92,6 +98,12 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
     }
 
     let peekHeight = CONFIG.get("analyser.peeks.minHeight").asNumber();
+    const binWidth = sampleRate / sampleSize;
+    const peakTracker = new PeakTracker({
+        holdMs: CONFIG.getOrDefault("analyser.peeks.holdMs", () => 500).asNumber(),
+        averageLength: CONFIG.getOrDefault("analyser.peeks.averageFrames", () => 4).asNumber(),
+        minHits: CONFIG.getOrDefault("analyser.peeks.minFrames", () => 2).asNumber()
+    });
     let plotNoiseFloor = CONFIG.get("graph.plotNoiseFloor").asBool();
     let plotPeeksMinHeight = CONFIG.get("graph.plotPeeksMinHeight").asBool();
     /**
@@ -118,7 +130,6 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
         peekFloor.set(noiseFloor);
         Transform.transform(peekFloor, v => v + peekHeight);
 
-        const peeks = [];
         peekFreqFilter.reset();
 
         logFFTGraph.plotData(wavefftxs, logMag, 1, magStyle);
@@ -135,26 +146,28 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
             const ip = peekInterpolator.interpolatePeek(logMag[bin - 1], logMag[bin], logMag[bin + 1]);
             const peekFreq = binToFreq(bin + ip);
 
-            peekFreqFilter.handlePeek(peekFreq, value);
+            // peaks closer than ~2 bins can't be resolved anyway; ~50 cents keeps labels readable on the log scale
+            peekFreqFilter.handlePeek(peekFreq, value, Math.max(2 * binWidth, peekFreq * 0.03));
         });
 
-        peekFreqFilter.forEachPeek((peekFreq) => {
+        const detected = [];
+        peekFreqFilter.forEachPeek((peekFreq, value) => {
             if (peekFreq > frequencyRange[1] || peekFreq < frequencyRange[0])
                 return;
+            detected.push({ freq: peekFreq, value: value });
+        });
 
+        peakTracker.update(detected).forEach(track => {
+            const peekFreq = track.freq;
             let note = findClosestNote(peekFreq);
-            let centInterval = Math.round(Note.intervalInCents(note.frequency(), peekFreq.toFixed(1)));
-            if (centInterval >= 100)
-                return;
+            let centInterval = Math.round(Note.intervalInCents(note.frequency(), peekFreq));
             let noteName = note.name;
             noteName = noteName[0].toUpperCase() + noteName.substring(1);
             labels.addLabel(peekFreq, {
                 note: noteName,
                 cents: (centInterval < 0 ? "" : "+") + centInterval,
                 freq: peekFreq.toFixed(1)
-            });
-
-            peeks.push(peekFreq);
+            }, 0.25 + 0.75 * track.fade);
         });
         labels.cleanNotUsed();
     }
