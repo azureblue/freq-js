@@ -71,13 +71,14 @@ export class UserAudioDataSource {
     }
 
     /**
-     * Must be called from a user gesture (click/tap) so the AudioContext is allowed to start (iOS/Android).
+     * Plays test tones into the processor. If the browser's autoplay policy keeps the AudioContext suspended,
+     * nothing runs until resume() is called from a user gesture (see `running`).
      * @param {AudioDataConsumer} audioDataConsumer
      * @param {Array<number>} frequencies
      * @param {OscillatorType} type - "sine" for pure tones, "sawtooth" for harmonic-rich tones
      */
     async startTest(audioDataConsumer, frequencies, type = "sine") {
-        const resumed = this._audioContext.resume();
+        this.resume().catch(() => { }); // stays suspended without a user gesture - see startAudio()
         await this._initProcessor(audioDataConsumer);
         this.streamSource = this._audioContext.createGain();
         this.streamSource.gain.value = 1 / frequencies.length;
@@ -90,15 +91,15 @@ export class UserAudioDataSource {
             oscillator.start();
         })
         this.streamSource.connect(this._processor);
-        await resumed;
     }
 
     /**
-     * Must be called from a user gesture (click/tap) so the AudioContext is allowed to start (iOS/Android).
+     * Starts capturing the microphone (no user gesture needed for that). If the browser's autoplay policy keeps the
+     * AudioContext suspended, nothing is processed until resume() is called from a user gesture (see `running`).
      * @param {AudioDataConsumer} audioDataConsumer
      */
     async start(audioDataConsumer) {
-        const resumed = this._audioContext.resume();
+        this.resume().catch(() => { }); // stays suspended without a user gesture - see startAudio()
         UserAudioDataSource.checkSupport();
         const [stream] = await Promise.all([
             navigator.mediaDevices.getUserMedia({
@@ -114,7 +115,19 @@ export class UserAudioDataSource {
         ]);
         this.streamSource = this._audioContext.createMediaStreamSource(stream);
         this.streamSource.connect(this._processor);
-        await resumed;
+    }
+
+    /** true when the AudioContext is actually processing (not suspended by the autoplay policy) */
+    get running() {
+        return this._audioContext.state === "running";
+    }
+
+    /**
+     * Resumes the AudioContext. Browsers allow this only after a user gesture (unless autoplay is allowed for the
+     * site), so call it from a click / tap / key handler. The returned promise may never settle without a gesture.
+     */
+    resume() {
+        return this._audioContext.resume();
     }
 
     stop() {

@@ -2,7 +2,7 @@ import { Analyser } from "./analyser.js";
 import { AnalyserGraph } from "../graph/analyserGraph.js";
 import { OverlappingDataSource, UserAudioDataSource } from "../audioSource.js";
 import { AxisTicks, AxisTicksGenerator, LinearScale, LogarithmicScale } from "../graph/graph.js";
-import { startWithOverlay } from "../startOverlay.js";
+import { startAudio } from "../startOverlay.js";
 import { createGetParamsMap, relativeTo } from "../utils.js";
 import { CONFIG } from "../config.js";
 
@@ -70,7 +70,7 @@ function start() {
 
         const analyser = new Analyser(sampleSize, sampleRate, freqRange, graph);
 
-        startWithOverlay(() => {
+        startAudio(() => {
             let requestedFrame = -1;
             overlapper.setConsumer({
                 accept: data => {
@@ -90,7 +90,7 @@ function start() {
             if (getParams.has("test"))
                 return audioSource.startTest(overlapper, [45, 74, 100, 150.4, 220, 502, 915.5]);
             return audioSource.start(overlapper);
-        });
+        }, audioSource);
     });
 };
 

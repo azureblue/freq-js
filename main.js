@@ -11,7 +11,7 @@ import { Pipeline } from "./pipeline.js";
 import { LogMagnitude } from "./logMagnitude.js";
 import { AxisTicksGenerator, LinearScale, NoteIndicator } from "./graph/graph.js";
 import { AnalyserGraph } from "./graph/analyserGraph.js";
-import { startWithOverlay } from "./startOverlay.js";
+import { startAudio } from "./startOverlay.js";
 import { createGetParamsMap, injectCSS } from "./utils.js";
 import { NoteCentsFreqLabelManager, NoteCentsFreqLabelStyle } from "./graph/labels.js";
 import { CONFIG } from "./config.js";
@@ -87,7 +87,7 @@ CONFIG.loadConfig("tuner", "./config.json").then(() => {
         return audioSource.start(consumer);
     }
 
-    startWithOverlay(start);
+    startAudio(start, audioSource);
 });
 
 function Analyser(sampleSize, sampleRate, waveGraph, logFFTGraph, noteIndicator) {
