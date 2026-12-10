@@ -15,6 +15,7 @@ Settings can be overridden using URL params (but not saved), for example https:/
 
 Useful params:
 - `noiseFloor.method=twoPass|quantile|median` - noise floor estimator (default `twoPass`), `noiseFloor.quantile=0.25`
+- `graph.peeks.unlabeledLines=false` - hide the thin lines of peaks whose label didn't fit
 - `tuner.instrument=harmonic|guitar|piano` - harmonic model used by the tuner (how sharp the upper partials of stiff strings may be)
 
 Magnitudes are in dBFS: a full-scale sine reads 0 dB.
@@ -23,6 +24,9 @@ Magnitudes are in dBFS: a full-scale sine reads 0 dB.
 Browser Web Audio Test:
 https://azureblue.github.io/freq-js/analyser/?test
 You should see constant and stable peeks at those exact frequencies: 45, 74, 100, 150.4, 220, 502, 915.5. Some wobbling at the bottom part of the plot is normal.
+
+Dense spectrum test (C major chord of sawtooth waves - lots of harmonics, labels must not overlap):
+https://azureblue.github.io/freq-js/analyser/?test=chord
 
 Tuner self-test (A3 with harmonics, no microphone needed):
 https://azureblue.github.io/freq-js/?test

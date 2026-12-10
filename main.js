@@ -175,11 +175,13 @@ function Analyser(sampleSize, sampleRate, waveGraph, logFFTGraph, noteIndicator)
             detected.push({ freq: peekFreq, value: height });
         });
 
-        peakTracker.update(detected).forEach(track => labels.addLabel(track.freq, {
-            note: "#",
-            cents: "#",
-            freq: track.freq.toFixed(1)
-        }, 0.25 + 0.75 * track.fade));
+        labels.placeLabels(peakTracker.update(detected).map(track => ({
+            freq: track.freq,
+            key: track,
+            priority: track.value - (1 - track.fade) * 20,
+            opacity: 0.25 + 0.75 * track.fade,
+            data: { note: "#", cents: "#", freq: track.freq.toFixed(1) }
+        })));
 
         const held = noteHold.update(noteFinder.findBestNote(peeks, notes, peekWeights));
         if (held)

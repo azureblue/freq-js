@@ -85,6 +85,8 @@ function start() {
                         });
                 }
             });
+            if (getParams.get("test") === "chord") // C major chord (C3 E3 G3) of sawtooth waves: lots of harmonics
+                return audioSource.startTest(overlapper, [130.81, 164.81, 196.0], "sawtooth");
             if (getParams.has("test"))
                 return audioSource.startTest(overlapper, [45, 74, 100, 150.4, 220, 502, 915.5]);
             return audioSource.start(overlapper);

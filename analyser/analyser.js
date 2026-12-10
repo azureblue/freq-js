@@ -53,6 +53,7 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
     // labelStyle.spacing = [5, 7, 7, 7];
     // labelStyle.freq.font = "0.9rem Oswald";
     const labels = new NoteCentsFreqLabelManager(logFFTGraph, labelStyle, "analyser-label");
+    labels.showUnlabeledLines = CONFIG.getOrDefault("graph.peeks.unlabeledLines", () => true).asBool();
     const noiseFloorStyle = new LineStyle(
         CONFIG.get("graph.style.plot.noiseFloor.width").toPxUIScaled(),
         CONFIG.get("graph.style.plot.noiseFloor.color").asString());
@@ -95,7 +96,7 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
     const notes = [];
     Note.A4Freq = CONFIG.getOrDefault("music.a4", () => 440).asNumber();
     const preferSharps = CONFIG.getOrDefault("music.preferSharps", () => true).asBool();
-    for (let note = Note.parse('C1'), limit = Note.parse('C8'); note.midiNumber <= limit.midiNumber; note = note.add(1)) {
+    for (let note = Note.parse('C1'), limit = Note.parse('B9'); note.midiNumber <= limit.midiNumber; note = note.add(1)) {
         notes.push(new Note(note.octave, note.halftones, preferSharps));
     }
 
@@ -141,36 +142,45 @@ export function Analyser(sampleSize, sampleRate, frequencyRange, logFFTGraph) {
         if (plotPeeksMinHeight)
             logFFTGraph.plotData(wavefftxs, peekFloor, 1, pickLineStyle);
 
-        peekFinder.forEachPeek(logMag, (bin, value) => {
+        peekFinder.forEachPeek(logMag, (bin) => {
+            // prominence: height above the noise floor - used to pick the strongest peak nearby and label priority
+            const prominence = logMag[bin] - noiseFloor[bin];
             if (logMag[bin] - peekFloor[bin] < 0)
                 return;
 
             const ip = peekInterpolator.interpolatePeek(logMag[bin - 1], logMag[bin], logMag[bin + 1]);
             const peekFreq = binToFreq(bin + ip);
 
-            // peaks closer than ~2 bins can't be resolved anyway; ~50 cents keeps labels readable on the log scale
-            peekFreqFilter.handlePeek(peekFreq, value, Math.max(2 * binWidth, peekFreq * 0.03));
+            // peaks closer than ~2 bins can't be resolved anyway, ~50 cents apart are merged
+            peekFreqFilter.handlePeek(peekFreq, prominence, Math.max(2 * binWidth, peekFreq * 0.03));
         });
 
         const detected = [];
-        peekFreqFilter.forEachPeek((peekFreq, value) => {
+        peekFreqFilter.forEachPeek((peekFreq, prominence) => {
             if (peekFreq > frequencyRange[1] || peekFreq < frequencyRange[0])
                 return;
-            detected.push({ freq: peekFreq, value: value });
+            detected.push({ freq: peekFreq, value: prominence });
         });
 
-        peakTracker.update(detected).forEach(track => {
+        // all peaks are tracked; labels are placed by prominence so they don't overlap (weaker ones get a line only)
+        labels.placeLabels(peakTracker.update(detected).map(track => {
             const peekFreq = track.freq;
-            let note = findClosestNote(peekFreq);
-            let centInterval = Math.round(Note.intervalInCents(note.frequency(), peekFreq));
-            let noteName = note.name;
-            noteName = noteName[0].toUpperCase() + noteName.substring(1);
-            labels.addLabel(peekFreq, {
-                note: noteName,
-                cents: (centInterval < 0 ? "" : "+") + centInterval,
-                freq: peekFreq.toFixed(1)
-            }, 0.25 + 0.75 * track.fade);
-        });
+            const note = findClosestNote(peekFreq);
+            const centInterval = Math.round(Note.intervalInCents(note.frequency(), peekFreq));
+            const noteName = note.name[0].toUpperCase() + note.name.substring(1);
+            return {
+                freq: peekFreq,
+                key: track,
+                // held (fading) peaks give way to active ones
+                priority: track.value - (1 - track.fade) * 20,
+                opacity: 0.25 + 0.75 * track.fade,
+                data: {
+                    note: noteName,
+                    cents: (centInterval < 0 ? "" : "+") + centInterval,
+                    freq: peekFreq.toFixed(1)
+                }
+            };
+        }));
         labels.cleanNotUsed();
     }
 }

@@ -74,8 +74,9 @@ export class UserAudioDataSource {
      * Must be called from a user gesture (click/tap) so the AudioContext is allowed to start (iOS/Android).
      * @param {AudioDataConsumer} audioDataConsumer
      * @param {Array<number>} frequencies
+     * @param {OscillatorType} type - "sine" for pure tones, "sawtooth" for harmonic-rich tones
      */
-    async startTest(audioDataConsumer, frequencies) {
+    async startTest(audioDataConsumer, frequencies, type = "sine") {
         const resumed = this._audioContext.resume();
         await this._initProcessor(audioDataConsumer);
         this.streamSource = this._audioContext.createGain();
@@ -83,7 +84,7 @@ export class UserAudioDataSource {
 
         frequencies.forEach(fr => {
             let oscillator = this._audioContext.createOscillator();
-            oscillator.type = "sine";
+            oscillator.type = type;
             oscillator.frequency.setValueAtTime(fr, this._audioContext.currentTime);
             oscillator.connect(this.streamSource);
             oscillator.start();

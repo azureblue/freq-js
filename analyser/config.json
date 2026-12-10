@@ -74,7 +74,8 @@
                 7,
                 7,
                 7
-            ]
+            ],
+            "unlabeledLines": true
         },
         "style": {
             "plot": {

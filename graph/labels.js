@@ -83,7 +83,18 @@ export class NoteCentsFreqLabelManager extends LabelManager {
         this._reuseIdx = 0;
         this._uniqueClassName = uniqueName;
         this._style = labelStyle;
+        /** extra px between neighbouring labels */
+        this.labelGap = 4;
+        /** priority bonus for items that had a label in the previous frame (reduces flicker) */
+        this.stickiness = 6;
+        /** draw a faint line (no text) for peaks whose label didn't fit */
+        this.showUnlabeledLines = true;
+        this._labelWidth = undefined;
+        this._labeledKeys = new Set();
         this.updateStyle();
+        // fonts (Oswald) may load after the first measurement
+        if (document.fonts && document.fonts.ready)
+            document.fonts.ready.then(() => this._labelWidth = undefined);
     }
 
     updateStyle() {
@@ -138,6 +149,10 @@ export class NoteCentsFreqLabelManager extends LabelManager {
             width: ${this._style.lineWidth}px;
             background-color: ${this._style.lineColor};
         }`)
+        // peaks whose label didn't fit: thin line only
+        customStyles.sheet.insertRule(`.${this._uniqueClassName}.absolutelabel-vertical-line.line-only {
+            width: 1px;
+        }`)
 
         label.remove();
 
@@ -150,11 +165,63 @@ export class NoteCentsFreqLabelManager extends LabelManager {
     }
 
     /**
+     * Width (px) of the widest visible part of a label (note / cents / vertical freq text), measured on a real
+     * label so it follows the actual fonts, styles and any CSS hiding parts of it.
+     */
+    measureLabelWidth() {
+        const label = this.labelConstructor();
+        label.change({ note: "G#8", cents: "-50", freq: "8888.8" });
+        const x = 500;
+        label.position({ x: x, topY: 0, bottomY: 300 });
+        // horizontal extent around x of all visible parts (cents is shifted for sign alignment, so not centered)
+        let halfWidth = 0;
+        for (const part of [label.note, label.cents, label.freq]) {
+            const r = part.element.getBoundingClientRect();
+            if (r.width > 0)
+                halfWidth = Math.max(halfWidth, x - r.left, r.right - x);
+        }
+        label.remove();
+        return 2 * halfWidth;
+    }
+
+    /**
+     * Places labels without overlaps: items are taken by priority (highest first, +stickiness for items labeled
+     * in the previous frame) and get a label only if it doesn't collide with an already placed one; the rest get
+     * a line only (or nothing if showUnlabeledLines is false). Only affects the display, not peak detection.
+     *
+     * @param {Array<{freq: number, data: NoteCentsFreqLabelData, priority: number, opacity?: number, key?: any}>} items
+     */
+    placeLabels(items) {
+        if (this._labelWidth === undefined)
+            this._labelWidth = this.measureLabelWidth();
+        const minDist = this._labelWidth + this.labelGap;
+        const prev = this._labeledKeys;
+        const next = new Set();
+        const sorted = items
+            .map(it => ({ it, x: this._graph.xpos(it.freq), p: it.priority + (it.key !== undefined && prev.has(it.key) ? this.stickiness : 0) }))
+            .sort((a, b) => b.p - a.p);
+        const placed = [];
+        for (const { it, x } of sorted) {
+            const opacity = it.opacity ?? 1;
+            if (placed.every(px => Math.abs(px - x) >= minDist)) {
+                placed.push(x);
+                if (it.key !== undefined)
+                    next.add(it.key);
+                this.addLabel(it.freq, it.data, opacity);
+            } else if (this.showUnlabeledLines) {
+                this.addLabel(it.freq, null, opacity * 0.35, false);
+            }
+        }
+        this._labeledKeys = next;
+    }
+
+    /**
      * @param {number} freq
      * @param {NoteCentsFreqLabelData} labelData
      * @param {number} opacity
+     * @param {boolean} textVisible - false: only the vertical line is shown
      */
-    addLabel(freq, labelData, opacity = 1) {
+    addLabel(freq, labelData, opacity = 1, textVisible = true) {
         const graphRect = this._graphScreenRect;
         const xMid = Math.ceil(this._graph.xpos(freq) * 10) / 10;
         /**@type {NoteCentsFreqLabel} */
@@ -165,7 +232,9 @@ export class NoteCentsFreqLabelManager extends LabelManager {
             lab = this._cache.get();
             this._added.push(lab);
         }
-        lab.change(labelData);
+        if (labelData)
+            lab.change(labelData);
+        lab.setTextVisible(textVisible);
         lab.setOpacity(opacity);
         lab.position({
             x: graphRect.x + xMid,
@@ -241,15 +310,11 @@ export class NoteCentsFreqLabel {
 
         this.note.position(position.x, currentH);
 
-        if (this._sizeCache.noteHeight == undefined)
-            this._sizeCache.noteHeight = this.note.getScreenRect().height;
-        currentH += this._sizeCache.noteHeight + this._spacing[1];
+        currentH += this._cachedHeight("noteHeight", this.note) + this._spacing[1];
 
         this.cents.position(position.x + this._centsOffset, currentH);
 
-        if (this._sizeCache.centsHeight == undefined)
-            this._sizeCache.centsHeight = this.cents.getScreenRect().height;
-        currentH += this._sizeCache.centsHeight + this._spacing[2];
+        currentH += this._cachedHeight("centsHeight", this.cents) + this._spacing[2];
 
 
         this.freq.position(position.x, currentH);
@@ -258,6 +323,28 @@ export class NoteCentsFreqLabel {
 
         this.verticalLine.position(position.x - 1, currentH);
         this.verticalLine.height = position.bottomY - currentH;
+    }
+
+    /** element height, cached only once the element has text (an empty label - e.g. line-only - would cache ~0) */
+    _cachedHeight(name, part) {
+        let h = this._sizeCache[name];
+        if (h === undefined) {
+            h = part.getScreenRect().height;
+            if (part.element.textContent)
+                this._sizeCache[name] = h;
+        }
+        return h;
+    }
+
+    setTextVisible(visible) {
+        const value = visible ? "" : "hidden";
+        if (this._textVisibility === value)
+            return;
+        this._textVisibility = value;
+        this.note.style.visibility = value;
+        this.cents.style.visibility = value;
+        this.freq.style.visibility = value;
+        this.verticalLine.element.classList.toggle("line-only", !visible);
     }
 
     setOpacity(opacity) {
